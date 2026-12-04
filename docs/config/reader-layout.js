@@ -6,8 +6,9 @@
   function geometry(settings, platform) {
     var font = metrics[settings.fontSize + (settings.bold ? "b" : "r")];
     var round = platform === "gabbro";
-    var width = round ? 260 : 200;
-    var height = round ? 260 : 228;
+    var flint = platform === "flint";
+    var width = round ? 260 : flint ? 144 : 200;
+    var height = round ? 260 : flint ? 168 : 228;
     var start = round ? 38 : font.height + 8;
     var rows = [];
     for (var y = start; y + font.bottom <= height - 4; y += font.height) {

@@ -30,6 +30,7 @@
     "enableMultiJS": true,
     "targetPlatforms": [
       "emery",
+      "flint",
       "gabbro"
     ],
     "watchapp": {
