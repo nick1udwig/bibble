@@ -2490,23 +2490,79 @@ static void prv_select_raw_up_handler(ClickRecognizerRef recognizer, void *conte
   prv_grid_select_current(kind);
 }
 
+#if defined(BIBBLE_TESTAMENT_MENU)
+// Repeats (150 ms apart) a hold must last at the list edge before the book list
+// flips to the other testament.
+#define BIBBLE_TESTAMENT_FLIP_REPEATS 4
+
+static bool s_edge_hold_armed;
+static bool s_edge_hold_switched;
+
+static void prv_switch_testament(bool to_new) {
+  uint8_t book = to_new ? BIBBLE_OLD_TESTAMENT_BOOKS : BIBBLE_OLD_TESTAMENT_BOOKS - 1;
+
+  prv_set_book_range_for_book(book);
+  s_selected_book = book;
+  prv_update_status_layers();
+  prv_grid_reload(BibbleGridKindBook);
+  vibes_short_pulse();
+}
+
+// Holding down on the last Old Testament book flips to the New Testament, and
+// holding up on the first New Testament book flips back. Only a hold that
+// starts at the edge counts, so scrolling into the edge stops there.
+static bool prv_book_edge_hold(ClickRecognizerRef recognizer, bool down) {
+  uint8_t presses = click_number_of_clicks_counted(recognizer);
+  bool old = s_book_range_start == 0;
+  bool at_edge = down ? (old && s_selected_book == BIBBLE_OLD_TESTAMENT_BOOKS - 1)
+                      : (!old && s_selected_book == BIBBLE_OLD_TESTAMENT_BOOKS);
+
+  if (presses <= 1) {
+    s_edge_hold_armed = at_edge;
+    s_edge_hold_switched = false;
+    return at_edge;
+  }
+  if (!s_edge_hold_armed) {
+    return false;
+  }
+  if (!s_edge_hold_switched && presses >= BIBBLE_TESTAMENT_FLIP_REPEATS) {
+    s_edge_hold_switched = true;
+    prv_switch_testament(down);
+  }
+  // Swallow the rest of this hold so it doesn't scroll past the switch.
+  return true;
+}
+#endif
+
 static void prv_grid_up_handler(ClickRecognizerRef recognizer, void *context) {
   BibbleGridKind kind;
 
-  (void)recognizer;
   (void)context;
 
   kind = prv_active_grid();
+#if defined(BIBBLE_TESTAMENT_MENU)
+  if (kind == BibbleGridKindBook && prv_book_edge_hold(recognizer, false)) {
+    return;
+  }
+#else
+  (void)recognizer;
+#endif
   prv_grid_move_selection(kind, -1, true);
 }
 
 static void prv_grid_down_handler(ClickRecognizerRef recognizer, void *context) {
   BibbleGridKind kind;
 
-  (void)recognizer;
   (void)context;
 
   kind = prv_active_grid();
+#if defined(BIBBLE_TESTAMENT_MENU)
+  if (kind == BibbleGridKindBook && prv_book_edge_hold(recognizer, true)) {
+    return;
+  }
+#else
+  (void)recognizer;
+#endif
   prv_grid_move_selection(kind, 1, true);
 }
 
@@ -3099,14 +3155,23 @@ static void prv_testament_draw_row(GContext *ctx, const Layer *cell_layer, MenuI
                        cell_index->row == 0 ? "Genesis - Malachi" : "Matthew - Revelation", NULL);
 }
 
-static void prv_testament_select(MenuLayer *menu_layer, MenuIndex *cell_index, void *context) {
-  uint8_t first_book = cell_index->row == 0 ? 0 : BIBBLE_OLD_TESTAMENT_BOOKS;
+static void prv_open_testament(bool new_testament, bool at_last_book) {
+  uint8_t book;
 
+  if (new_testament) {
+    book = at_last_book ? BIBBLE_BOOK_COUNT - 1 : BIBBLE_OLD_TESTAMENT_BOOKS;
+  } else {
+    book = at_last_book ? BIBBLE_OLD_TESTAMENT_BOOKS - 1 : 0;
+  }
+  prv_set_book_range_for_book(book);
+  s_selected_book = book;
+  window_stack_push(s_book_window, true);
+}
+
+static void prv_testament_select(MenuLayer *menu_layer, MenuIndex *cell_index, void *context) {
   (void)menu_layer;
   (void)context;
-  prv_set_book_range_for_book(first_book);
-  s_selected_book = first_book;
-  window_stack_push(s_book_window, true);
+  prv_open_testament(cell_index->row == 1, false);
 }
 
 static void prv_testament_long_select(MenuLayer *menu_layer, MenuIndex *cell_index, void *context) {
@@ -3114,6 +3179,53 @@ static void prv_testament_long_select(MenuLayer *menu_layer, MenuIndex *cell_ind
   (void)cell_index;
   (void)context;
   prv_start_dictation();
+}
+
+static void prv_testament_open_selected(void) {
+  MenuIndex index = menu_layer_get_selected_index(s_testament_menu_layer);
+  prv_testament_select(s_testament_menu_layer, &index, NULL);
+}
+
+// Up on the top row (Old) or down on the bottom row (New) opens it at its last
+// book (Malachi / Revelation); select opens at the first book.
+static void prv_testament_up_handler(ClickRecognizerRef recognizer, void *context) {
+  (void)recognizer;
+  (void)context;
+  if (menu_layer_get_selected_index(s_testament_menu_layer).row == 0) {
+    prv_open_testament(false, true);
+  } else {
+    menu_layer_set_selected_next(s_testament_menu_layer, true, MenuRowAlignCenter, true);
+  }
+}
+
+static void prv_testament_down_handler(ClickRecognizerRef recognizer, void *context) {
+  (void)recognizer;
+  (void)context;
+  if (menu_layer_get_selected_index(s_testament_menu_layer).row == 1) {
+    prv_open_testament(true, true);
+  } else {
+    menu_layer_set_selected_next(s_testament_menu_layer, false, MenuRowAlignCenter, true);
+  }
+}
+
+static void prv_testament_select_handler(ClickRecognizerRef recognizer, void *context) {
+  (void)recognizer;
+  (void)context;
+  prv_testament_open_selected();
+}
+
+static void prv_testament_long_select_handler(ClickRecognizerRef recognizer, void *context) {
+  (void)recognizer;
+  (void)context;
+  prv_start_dictation();
+}
+
+static void prv_testament_click_config_provider(void *context) {
+  (void)context;
+  window_single_click_subscribe(BUTTON_ID_UP, prv_testament_up_handler);
+  window_single_click_subscribe(BUTTON_ID_DOWN, prv_testament_down_handler);
+  window_single_click_subscribe(BUTTON_ID_SELECT, prv_testament_select_handler);
+  window_long_click_subscribe(BUTTON_ID_SELECT, BIBBLE_SELECT_HOLD_MS, prv_testament_long_select_handler, NULL);
 }
 
 static void prv_testament_window_load(Window *window) {
@@ -3131,7 +3243,7 @@ static void prv_testament_window_load(Window *window) {
     .select_click = prv_testament_select,
     .select_long_click = prv_testament_long_select,
   });
-  menu_layer_set_click_config_onto_window(s_testament_menu_layer, window);
+  window_set_click_config_provider(window, prv_testament_click_config_provider);
   layer_add_child(root, menu_layer_get_layer(s_testament_menu_layer));
 }
 
