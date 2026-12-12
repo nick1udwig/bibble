@@ -2688,13 +2688,46 @@ static void prv_learn_reading_speed(void) {
   persist_write_int(BIBBLE_PERSIST_MS_PER_CHAR, s_ms_per_char);
 }
 
+// Up while auto-scrolling: read a quarter slower from here on. The new pace is
+// kept, and a page turn already under way keeps its progress.
+static void prv_autoscroll_slow_down(void) {
+  static const uint32_t s_tap[] = { 40 };
+  uint32_t pace = s_ms_per_char + s_ms_per_char / 4 + 1;
+  uint32_t done_permille = 0;
+
+  if (pace > BIBBLE_MAX_MS_PER_CHAR) {
+    pace = BIBBLE_MAX_MS_PER_CHAR;
+  }
+  if (!s_smooth_scroll && s_autoscroll_duration_ms) {
+    uint32_t elapsed = prv_elapsed_ms(s_autoscroll_start_ms);
+
+    if (elapsed > s_autoscroll_duration_ms) {
+      elapsed = s_autoscroll_duration_ms;
+    }
+    done_permille = elapsed * 1000 / s_autoscroll_duration_ms;
+  }
+  s_ms_per_char = (uint16_t)pace;
+  persist_write_int(BIBBLE_PERSIST_MS_PER_CHAR, s_ms_per_char);
+  prv_autoscroll_schedule();
+  if (done_permille && s_autoscroll_duration_ms && s_autoscroll_timer) {
+    uint32_t done = s_autoscroll_duration_ms * done_permille / 1000;
+
+    app_timer_reschedule(s_autoscroll_timer, s_autoscroll_duration_ms - done);
+    s_autoscroll_start_ms -= done;
+  }
+  vibes_enqueue_custom_pattern((VibePattern) { .durations = s_tap, .num_segments = 1 });
+}
+
 static void prv_reader_up_handler(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer;
   (void)context;
   if (s_chord_swallow) {
     return;
   }
-  prv_autoscroll_stop(true);
+  if (s_autoscroll) {
+    prv_autoscroll_slow_down();
+    return;
+  }
   s_pending_forward = false;
   if (s_scroll_offset > 0) {
     // Partway through a smooth scroll: back to the top of this page first.
@@ -3679,6 +3712,7 @@ static void prv_testament_window_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   GRect bounds = layer_get_bounds(root);
 
+  window_set_background_color(window, prv_bg());
   s_testament_status_bar = status_bar_layer_create();
   layer_add_child(root, status_bar_layer_get_layer(s_testament_status_bar));
 
