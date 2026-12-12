@@ -14,6 +14,7 @@ var MessageType = Object.freeze({
   prefetchRequest: "prefetch_request",
   dictationLookup: "dictation_lookup",
   searchPageRequest: "search_page_request",
+  setSettings: "set_settings",
   status: "status",
   page: "page",
   prefetchPage: "prefetch_page",
@@ -84,6 +85,8 @@ Pebble.addEventListener("appmessage", function(event) {
     handleDictationLookup(payload);
   } else if (type === MessageType.searchPageRequest) {
     handleSearchPageRequest(payload);
+  } else if (type === MessageType.setSettings) {
+    handleSetSettings(payload);
   }
 });
 
@@ -107,6 +110,22 @@ Pebble.addEventListener("webviewclosed", function(event) {
   applyBibleSettings();
   sendSettings();
 });
+
+// The watch's own settings page changed the font profile ("18b" style).
+// Save it so pagination matches, then echo it back as the confirmed profile.
+function handleSetSettings(payload) {
+  var match = /^(14|18|24|28)([rb])$/.exec(String(payload || ""));
+
+  if (!match) {
+    return;
+  }
+  currentSettings = BibbleSettings.saveSettings({
+    fontSize: parseInt(match[1], 10),
+    bold: match[2] === "b"
+  });
+  applyBibleSettings();
+  sendSettings();
+}
 
 function handlePageRequest(payload) {
   var fields = splitPayload(payload || "");

@@ -7,7 +7,7 @@ var ReaderLayout = require("../common/reader-layout");
 var readerPlatform = "emery";
 
 function setPlatform(platform) {
-  readerPlatform = platform === "gabbro" ? "gabbro" : "emery";
+  readerPlatform = platform === "gabbro" || platform === "flint" ? platform : "emery";
 }
 
 var SearchIndex = require("./search-index");
