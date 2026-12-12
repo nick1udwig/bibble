@@ -17,10 +17,13 @@
 #define BIBBLE_SEARCH_PAGE_SIZE 5
 #define BIBBLE_SEARCH_ROW_HEIGHT 40
 #define BIBBLE_GRID_COLUMNS 3
-// On the Pebble 2 Duo (flint), books are chosen from a testament menu and then
-// a one-per-row list instead of the three-column grid.
+// Books can be chosen from a testament menu and then a one-per-row list
+// instead of the three-column grid. A setting; on by default on the Pebble 2
+// Duo (flint), whose small screen suits the list best.
 #if defined(PBL_PLATFORM_FLINT)
-#define BIBBLE_TESTAMENT_MENU 1
+#define BIBBLE_TESTAMENT_MENU_DEFAULT true
+#else
+#define BIBBLE_TESTAMENT_MENU_DEFAULT false
 #endif
 #define BIBBLE_OLD_TESTAMENT_BOOKS 39
 #define BIBBLE_GRID_CELL_HEIGHT 38
@@ -60,6 +63,7 @@
 #define BIBBLE_PERSIST_DARK_THEME 4
 #define BIBBLE_PERSIST_MS_PER_CHAR 5
 #define BIBBLE_PERSIST_SMOOTH_SCROLL 6
+#define BIBBLE_PERSIST_TESTAMENT_MENU 7
 #define BIBBLE_MSG_SET_SETTINGS "set_settings"
 // Two-button chord (up+down) opens settings when the second press lands
 // within this long of the first.
@@ -88,11 +92,10 @@
 #define BIBBLE_MSG_ERROR "error"
 
 static Window *s_book_window;
-#if defined(BIBBLE_TESTAMENT_MENU)
+static bool s_testament_menu = BIBBLE_TESTAMENT_MENU_DEFAULT;
 static Window *s_testament_window;
 static MenuLayer *s_testament_menu_layer;
 static StatusBarLayer *s_testament_status_bar;
-#endif
 static uint8_t s_book_range_start = 0;
 static uint8_t s_book_range_count = BIBBLE_BOOK_COUNT;
 static Window *s_chapter_window;
@@ -247,6 +250,7 @@ static void prv_show_search_window(void);
 static void prv_start_dictation(void);
 static BibbleGridKind prv_active_grid(void);
 static void prv_touch_handler(const TouchEvent *event, void *context);
+static void prv_testament_touch_tap(int x, int y);
 static void prv_grid_click_config_provider(void *context);
 static void prv_reader_click_config_provider(void *context);
 static void prv_search_click_config_provider(void *context);
@@ -718,12 +722,12 @@ static void prv_format_verse_status(void) {
 
 static void prv_update_status_layers(void) {
   if (s_book_status_layer) {
-#if defined(BIBBLE_TESTAMENT_MENU)
-    text_layer_set_text(s_book_status_layer,
-                        s_book_range_start == 0 ? "Old Testament" : "New Testament");
-#else
-    text_layer_set_text(s_book_status_layer, "Select a book");
-#endif
+    if (s_testament_menu) {
+      text_layer_set_text(s_book_status_layer,
+                          s_book_range_start == 0 ? "Old Testament" : "New Testament");
+    } else {
+      text_layer_set_text(s_book_status_layer, "Select a book");
+    }
   }
   if (s_chapter_status_layer) {
     prv_format_chapter_status();
@@ -1480,13 +1484,9 @@ static Layer *prv_grid_content_layer(BibbleGridKind kind) {
 }
 
 static int prv_grid_columns(BibbleGridKind kind) {
-#if defined(BIBBLE_TESTAMENT_MENU)
-  if (kind == BibbleGridKindBook) {
+  if (s_testament_menu && kind == BibbleGridKindBook) {
     return 1;
   }
-#else
-  (void)kind;
-#endif
   return BIBBLE_GRID_COLUMNS;
 }
 
@@ -1675,7 +1675,8 @@ static void prv_grid_draw(BibbleGridKind kind, Layer *layer, GContext *ctx) {
                            GPoint(cell.origin.x + cell.size.w - 1, cell.origin.y + cell.size.h - 1));
       }
       graphics_draw_text(ctx, prv_grid_item_label(kind, index, label, sizeof(label)), font, row_frame,
-                         GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+                         GTextOverflowModeTrailingEllipsis,
+                         PBL_IF_ROUND_ELSE(GTextAlignmentCenter, GTextAlignmentLeft), NULL);
       continue;
     }
 
@@ -1741,11 +1742,6 @@ static void prv_book_window_load(Window *window) {
   prv_grid_window_load_common(window, BibbleGridKindBook, &s_book_scroll_layer, &s_book_grid_layer,
                               &s_book_header_layer, &s_book_status_layer, &s_book_time_layer,
                               prv_book_grid_update_proc);
-
-  if (!s_touch_subscribed) {
-    touch_service_subscribe(prv_touch_handler, NULL);
-    s_touch_subscribed = true;
-  }
 }
 
 static void prv_book_window_appear(Window *window) {
@@ -1756,10 +1752,6 @@ static void prv_book_window_appear(Window *window) {
 
 static void prv_book_window_unload(Window *window) {
   (void)window;
-  if (s_touch_subscribed) {
-    touch_service_unsubscribe();
-    s_touch_subscribed = false;
-  }
   prv_grid_window_unload_common(&s_book_scroll_layer, &s_book_grid_layer, &s_book_header_layer,
                                 &s_book_status_layer, &s_book_time_layer);
 }
@@ -2221,7 +2213,11 @@ static void prv_scroll_search_by(int dy) {
 }
 
 static void prv_set_book_range_for_book(uint8_t book) {
-#if defined(BIBBLE_TESTAMENT_MENU)
+  if (!s_testament_menu) {
+    s_book_range_start = 0;
+    s_book_range_count = BIBBLE_BOOK_COUNT;
+    return;
+  }
   // Keep the book list on this book's testament, so backing out of a
   // phone-driven jump lands on a list that contains it.
   if (book < BIBBLE_OLD_TESTAMENT_BOOKS) {
@@ -2231,9 +2227,6 @@ static void prv_set_book_range_for_book(uint8_t book) {
     s_book_range_start = BIBBLE_OLD_TESTAMENT_BOOKS;
     s_book_range_count = BIBBLE_BOOK_COUNT - BIBBLE_OLD_TESTAMENT_BOOKS;
   }
-#else
-  (void)book;
-#endif
 }
 
 static void prv_show_chapter_window(uint8_t book, uint8_t chapter) {
@@ -2868,7 +2861,6 @@ static void prv_select_raw_up_handler(ClickRecognizerRef recognizer, void *conte
   prv_grid_select_current(kind);
 }
 
-#if defined(BIBBLE_TESTAMENT_MENU)
 // Repeats (150 ms apart) a hold must last at the list edge before the book list
 // flips to the other testament.
 #define BIBBLE_TESTAMENT_FLIP_REPEATS 4
@@ -2910,7 +2902,6 @@ static bool prv_book_edge_hold(ClickRecognizerRef recognizer, bool down) {
   // Swallow the rest of this hold so it doesn't scroll past the switch.
   return true;
 }
-#endif
 
 static BibbleGridKind s_last_move_kind;
 static int s_last_move_delta;
@@ -2932,13 +2923,9 @@ static void prv_grid_up_handler(ClickRecognizerRef recognizer, void *context) {
   }
 
   kind = prv_active_grid();
-#if defined(BIBBLE_TESTAMENT_MENU)
-  if (kind == BibbleGridKindBook && prv_book_edge_hold(recognizer, false)) {
+  if (kind == BibbleGridKindBook && s_testament_menu && prv_book_edge_hold(recognizer, false)) {
     return;
   }
-#else
-  (void)recognizer;
-#endif
   prv_grid_move_tracked(kind, -1);
 }
 
@@ -2951,13 +2938,9 @@ static void prv_grid_down_handler(ClickRecognizerRef recognizer, void *context) 
   }
 
   kind = prv_active_grid();
-#if defined(BIBBLE_TESTAMENT_MENU)
-  if (kind == BibbleGridKindBook && prv_book_edge_hold(recognizer, true)) {
+  if (kind == BibbleGridKindBook && s_testament_menu && prv_book_edge_hold(recognizer, true)) {
     return;
   }
-#else
-  (void)recognizer;
-#endif
   prv_grid_move_tracked(kind, 1);
 }
 
@@ -3036,8 +3019,23 @@ static void prv_chord_raw_up(ClickRecognizerRef recognizer, void *context) {
   }
 }
 
+// The testament menu can be turned on while the book list is the bottom
+// window; backing out of the list then brings the menu up in its place.
+static void prv_grid_back_handler(ClickRecognizerRef recognizer, void *context) {
+  (void)recognizer;
+  (void)context;
+  if (window_stack_get_top_window() == s_book_window && s_testament_menu &&
+      !window_stack_contains_window(s_testament_window)) {
+    window_stack_push(s_testament_window, true);
+    window_stack_remove(s_book_window, false);
+    return;
+  }
+  window_stack_pop(true);
+}
+
 static void prv_grid_click_config_provider(void *context) {
   (void)context;
+  window_single_click_subscribe(BUTTON_ID_BACK, prv_grid_back_handler);
   window_single_repeating_click_subscribe(BUTTON_ID_UP, 150, prv_grid_up_handler);
   window_single_repeating_click_subscribe(BUTTON_ID_DOWN, 150, prv_grid_down_handler);
   window_raw_click_subscribe(BUTTON_ID_UP, prv_chord_raw_down, prv_chord_raw_up, (void *)BUTTON_ID_UP);
@@ -3576,6 +3574,13 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
       dx = event->x - s_touch_down_x;
       dy = event->y - s_touch_down_y;
 
+      if (window_stack_get_top_window() == s_testament_window) {
+        if (prv_iabs(dx) < BIBBLE_TOUCH_TAP_MAX_PX && prv_iabs(dy) < BIBBLE_TOUCH_TAP_MAX_PX) {
+          prv_testament_touch_tap(s_touch_down_x, s_touch_down_y);
+        }
+        break;
+      }
+
       if (reader_active) {
         if (prv_iabs(dx) > BIBBLE_TOUCH_SWIPE_MIN_PX && prv_iabs(dx) > prv_iabs(dy) && dx > 0) {
           window_stack_pop(true);
@@ -3612,7 +3617,6 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
   }
 }
 
-#if defined(BIBBLE_TESTAMENT_MENU)
 static const char *const BIBBLE_TESTAMENT_TITLES[2] = { "Old Testament", "New Testament" };
 
 static uint16_t prv_testament_num_rows(MenuLayer *menu_layer, uint16_t section_index, void *context) {
@@ -3620,6 +3624,52 @@ static uint16_t prv_testament_num_rows(MenuLayer *menu_layer, uint16_t section_i
   (void)section_index;
   (void)context;
   return 2;
+}
+
+// Fixed row height, so a tap can be mapped to its row.
+#define BIBBLE_TESTAMENT_ROW_HEIGHT PBL_IF_ROUND_ELSE(60, 44)
+
+static int16_t prv_testament_cell_height(MenuLayer *menu_layer, MenuIndex *cell_index, void *context) {
+  (void)menu_layer;
+  (void)cell_index;
+  (void)context;
+  return BIBBLE_TESTAMENT_ROW_HEIGHT;
+}
+
+static void prv_open_testament(bool new_testament, bool at_last_book);
+
+static void prv_testament_touch_tap(int x, int y) {
+  GRect frame;
+  GPoint offset;
+  int row;
+
+  (void)x;
+  if (!s_testament_menu_layer) {
+    return;
+  }
+  frame = layer_get_frame(menu_layer_get_layer(s_testament_menu_layer));
+  offset = scroll_layer_get_content_offset(menu_layer_get_scroll_layer(s_testament_menu_layer));
+  if (y < frame.origin.y) {
+    return;
+  }
+#if defined(PBL_ROUND)
+  // Round menus keep the selected row centred; count rows away from it.
+  (void)offset;
+  {
+    int top = frame.origin.y + frame.size.h / 2 - BIBBLE_TESTAMENT_ROW_HEIGHT / 2;
+    int delta = y >= top ? (y - top) / BIBBLE_TESTAMENT_ROW_HEIGHT
+                         : -((top - y + BIBBLE_TESTAMENT_ROW_HEIGHT - 1) / BIBBLE_TESTAMENT_ROW_HEIGHT);
+    row = menu_layer_get_selected_index(s_testament_menu_layer).row + delta;
+  }
+#else
+  row = (y - frame.origin.y - offset.y) / BIBBLE_TESTAMENT_ROW_HEIGHT;
+#endif
+  if (row < 0 || row > 1) {
+    return;
+  }
+  menu_layer_set_selected_index(s_testament_menu_layer, (MenuIndex) { .section = 0, .row = row },
+                                MenuRowAlignCenter, false);
+  prv_open_testament(row == 1, false);
 }
 
 static void prv_testament_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell_index,
@@ -3723,6 +3773,7 @@ static void prv_testament_window_load(Window *window) {
   menu_layer_set_highlight_colors(s_testament_menu_layer, prv_fg(), prv_bg());
   menu_layer_set_callbacks(s_testament_menu_layer, NULL, (MenuLayerCallbacks){
     .get_num_rows = prv_testament_num_rows,
+    .get_cell_height = prv_testament_cell_height,
     .draw_row = prv_testament_draw_row,
     .select_click = prv_testament_select,
     .select_long_click = prv_testament_long_select,
@@ -3738,7 +3789,6 @@ static void prv_testament_window_unload(Window *window) {
   status_bar_layer_destroy(s_testament_status_bar);
   s_testament_status_bar = NULL;
 }
-#endif
 
 static void prv_release_action(bool is_up) {
   Window *top = window_stack_get_top_window();
@@ -3749,16 +3799,13 @@ static void prv_release_action(bool is_up) {
     } else {
       prv_reader_down_handler(NULL, NULL);
     }
-  }
-#if defined(BIBBLE_TESTAMENT_MENU)
-  else if (top == s_testament_window) {
+  } else if (top == s_testament_window) {
     if (is_up) {
       prv_testament_up_handler(NULL, NULL);
     } else {
       prv_testament_down_handler(NULL, NULL);
     }
   }
-#endif
 }
 
 static Window *s_settings_window;
@@ -3807,17 +3854,15 @@ static void prv_apply_theme(void) {
   prv_theme_text(s_search_status_layer);
   prv_theme_text(s_search_time_layer);
   prv_theme_menu(s_settings_menu_layer, s_settings_status_bar);
-#if defined(BIBBLE_TESTAMENT_MENU)
   prv_theme_window(s_testament_window);
   prv_theme_menu(s_testament_menu_layer, s_testament_status_bar);
-#endif
 }
 
 static uint16_t prv_settings_num_rows(MenuLayer *menu_layer, uint16_t section_index, void *context) {
   (void)menu_layer;
   (void)section_index;
   (void)context;
-  return 3;
+  return 4;
 }
 
 static void prv_settings_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell_index,
@@ -3830,8 +3875,40 @@ static void prv_settings_draw_row(GContext *ctx, const Layer *cell_layer, MenuIn
   } else if (cell_index->row == 1) {
     snprintf(s_size_text, sizeof(s_size_text), "%u", (unsigned int)s_font_size);
     menu_cell_basic_draw(ctx, cell_layer, "Text size", s_size_text, NULL);
-  } else {
+  } else if (cell_index->row == 2) {
     menu_cell_basic_draw(ctx, cell_layer, "Auto-scroll", s_smooth_scroll ? "Smooth" : "Page turn", NULL);
+  } else {
+    menu_cell_basic_draw(ctx, cell_layer, "Book list", s_testament_menu ? "By testament" : "Grid", NULL);
+  }
+}
+
+static void prv_settings_window_load(Window *window);
+static void prv_settings_window_unload(Window *window);
+
+static void prv_toggle_testament_menu(void) {
+  MenuIndex selected = menu_layer_get_selected_index(s_settings_menu_layer);
+
+  s_testament_menu = !s_testament_menu;
+  persist_write_bool(BIBBLE_PERSIST_TESTAMENT_MENU, s_testament_menu);
+  prv_set_book_range_for_book(s_selected_book);
+  prv_update_status_layers();
+  prv_grid_reload(BibbleGridKindBook);
+
+  if (!s_testament_menu && window_stack_contains_window(s_testament_window)) {
+    if (window_stack_contains_window(s_book_window)) {
+      window_stack_remove(s_testament_window, false);
+    } else {
+      // Settings sits on the testament menu: swap the book list in beneath it.
+      // Push before removing so the stack is never empty.
+      window_stack_push(s_book_window, false);
+      window_stack_remove(s_testament_window, false);
+      window_stack_remove(s_settings_window, false);
+      window_stack_push(s_settings_window, false);
+      menu_layer_set_selected_index(s_settings_menu_layer, selected, MenuRowAlignCenter, false);
+    }
+  }
+  if (s_settings_menu_layer) {
+    menu_layer_reload_data(s_settings_menu_layer);
   }
 }
 
@@ -3849,6 +3926,9 @@ static void prv_settings_select(MenuLayer *menu_layer, MenuIndex *cell_index, vo
       layer_mark_dirty(s_reader_body_layer);
     }
     prv_autoscroll_schedule();
+  } else if (cell_index->row == 3) {
+    prv_toggle_testament_menu();
+    return;
   } else {
     static const uint8_t sizes[] = { 14, 18, 24, 28 };
     char profile[8];
@@ -3961,6 +4041,9 @@ static void prv_init(void) {
     ? persist_read_bool(BIBBLE_PERSIST_FONT_BOLD)
     : (has_legacy_text_size ? legacy_large_text : true);
   s_dark_theme = persist_exists(BIBBLE_PERSIST_DARK_THEME) && persist_read_bool(BIBBLE_PERSIST_DARK_THEME);
+  if (persist_exists(BIBBLE_PERSIST_TESTAMENT_MENU)) {
+    s_testament_menu = persist_read_bool(BIBBLE_PERSIST_TESTAMENT_MENU);
+  }
   s_smooth_scroll = persist_exists(BIBBLE_PERSIST_SMOOTH_SCROLL) &&
                     persist_read_bool(BIBBLE_PERSIST_SMOOTH_SCROLL);
   if (persist_exists(BIBBLE_PERSIST_MS_PER_CHAR)) {
@@ -3989,22 +4072,26 @@ static void prv_init(void) {
     .appear = prv_book_window_appear,
     .unload = prv_book_window_unload,
   });
-#if defined(BIBBLE_TESTAMENT_MENU)
   s_testament_window = window_create();
   window_set_window_handlers(s_testament_window, (WindowHandlers){
     .load = prv_testament_window_load,
     .unload = prv_testament_window_unload,
   });
-  window_stack_push(s_testament_window, true);
-#else
-  window_stack_push(s_book_window, true);
-#endif
+  prv_set_book_range_for_book(s_selected_book);
+  window_stack_push(s_testament_menu ? s_testament_window : s_book_window, true);
+  // Touch is handled for whichever window is on top, for the app's lifetime.
+  touch_service_subscribe(prv_touch_handler, NULL);
+  s_touch_subscribed = true;
 
   s_ready_timer = app_timer_register(BIBBLE_READY_DELAY_MS, prv_ready_timer_callback, NULL);
 }
 
 static void prv_deinit(void) {
   tick_timer_service_unsubscribe();
+  if (s_touch_subscribed) {
+    touch_service_unsubscribe();
+    s_touch_subscribed = false;
+  }
   if (s_ready_timer) {
     app_timer_cancel(s_ready_timer);
     s_ready_timer = NULL;
@@ -4053,12 +4140,10 @@ static void prv_deinit(void) {
     window_destroy(s_book_window);
     s_book_window = NULL;
   }
-#if defined(BIBBLE_TESTAMENT_MENU)
   if (s_testament_window) {
     window_destroy(s_testament_window);
     s_testament_window = NULL;
   }
-#endif
 }
 
 int main(void) {
